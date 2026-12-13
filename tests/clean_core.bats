@@ -2777,3 +2777,26 @@ EOF
     [[ "$output" != *"was refused"* ]] || return 1
     [ -z "$(find "$caches" -name '.mole-write-check.*' -print -quit)" ]
 }
+
+@test "mo clean asks for a typed confirmation in a terminal before deleting" {
+    run python3 "$PROJECT_ROOT/tests/clean_confirm_pty.py"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "cleanup preview risk labels keep personal and unknown paths out of the safe group" {
+    cat > "$HOME/list.txt" <<LIST
+# header
+=== User essentials ===
+$HOME/.Trash/installer.dmg  # 20MB
+$HOME/Documents/project/logs/notes.txt  # 4KB
+$HOME/Documents/project/__pycache__  # 4KB
+$HOME/Library/Caches/com.example  # 4KB
+$HOME/Library/Caches/huge  # 2.1GB
+$HOME/Library/Application Support/Example/data.db  # 4KB
+=== App leftovers ===
+$HOME/Library/Caches/gone.app  # 4KB
+LIST
+    run bash -c 'source "$1/lib/clean/risk_tags.sh"; mole_classify_preview_list "$2/list.txt" "$2" | cut -f1 | tr -d "\n"' _ "$PROJECT_ROOT" "$HOME"
+    [ "$status" -eq 0 ] || return 1
+    [ "$output" = "RRGGYYY" ] || { echo "$output"; return 1; }
+}

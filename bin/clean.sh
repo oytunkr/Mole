@@ -2363,6 +2363,72 @@ main() {
     exit "$cleanup_rc"
 }
 
+run_clean_preview() {
+    "$BASH" "$SCRIPT_DIR/clean.sh" --dry-run "$@" < /dev/null
+}
+
+# In a terminal, a real clean first shows the preview and waits for a typed
+# confirmation. Scripts and pipes have no one to ask and behave as before.
+confirm_before_clean() {
+    [[ -t 0 && -t 1 ]] || return 0
+
+    # Only a run that would delete is gated; --help, --dry-run, --whitelist
+    # and bad arguments go straight to main.
+    local arg expects_path=false
+    for arg in "$@"; do
+        if [[ "$expects_path" == "true" ]]; then
+            expects_path=false
+            continue
+        fi
+        case "$arg" in
+            "--debug") ;;
+            "--external") expects_path=true ;;
+            *) return 0 ;;
+        esac
+    done
+
+    local preview_rc=0
+    run_clean_preview "$@" || preview_rc=$?
+    if [[ $preview_rc -ne 0 ]]; then
+        echo "Preview failed, nothing was deleted." >&2
+        exit "$preview_rc"
+    fi
+
+    source "$SCRIPT_DIR/../lib/clean/risk_tags.sh"
+    mole_print_risk_summary "$CLEAN_PREVIEW_FINAL_FILE" "$(mole_ui_lang)"
+
+    local expected="yes"
+    echo ""
+    if [[ "$(mole_ui_lang)" == "tr" ]]; then
+        expected="evet"
+        echo -e "${YELLOW}${ICON_WARNING}${NC} Yukarıdakiler KALICI olarak silinecek, Çöp Kutusu'na gitmez."
+        echo -e "${GRAY}Tam liste: ~/.config/mole/clean-list.txt${NC}"
+        echo -e "${GRAY}Yönetici izni verirseniz önizlemede görünmeyen sistem dosyaları da silinebilir.${NC}"
+        echo -ne "${PURPLE}${ICON_ARROW}${NC} Silmek için ${GREEN}evet${NC} yazıp Enter'a basın (başka her şey iptal): "
+    else
+        echo -e "${YELLOW}${ICON_WARNING}${NC} The items above will be deleted PERMANENTLY, not moved to Trash."
+        echo -e "${GRAY}Full list: ~/.config/mole/clean-list.txt${NC}"
+        echo -e "${GRAY}With admin access, system files not shown in this preview may be deleted too.${NC}"
+        echo -ne "${PURPLE}${ICON_ARROW}${NC} Type ${GREEN}yes${NC} and press Enter to delete (anything else cancels): "
+    fi
+
+    # A key pressed while the preview ran must not answer the question.
+    drain_pending_input
+    local answer=""
+    IFS= read -r answer || answer=""
+    if [[ "$answer" != "$expected" ]]; then
+        if [[ "$expected" == "evet" ]]; then
+            echo "İptal edildi, hiçbir şey silinmedi."
+        else
+            echo "Canceled, nothing was deleted."
+        fi
+        CLEAN_STATUS_ON_SUCCESS=idle
+        exit 0
+    fi
+    echo ""
+}
+
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    confirm_before_clean "$@"
     main "$@"
 fi

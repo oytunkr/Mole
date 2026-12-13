@@ -8,6 +8,7 @@ MOLE_COMMANDS=(
     "analyze:Explore disk usage"
     "status:Monitor system health"
     "history:Review cleanup activity"
+    "browser-history:Delete browser history"
     "purge:Remove old project artifacts"
     "installer:Find and remove installer files"
     "slim:Remove Intel code from universal apps"

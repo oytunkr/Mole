@@ -137,14 +137,18 @@ source "$SCRIPT_DIR/lib/manage/remove.sh"
 _main_menu_controls_line() {
     local touchid_configured="$1"
     local show_update="$2"
-    local controls="${GRAY}↑↓  |  Enter  |  M More  |  V Version"
+    local more="More" version="Version" update="Update" quit="Quit"
+    if [[ "$(mole_ui_lang)" == "tr" ]]; then
+        more="Daha fazla" version="Sürüm" update="Güncelle" quit="Çıkış"
+    fi
+    local controls="${GRAY}↑↓  |  Enter  |  M $more  |  V $version"
     if [[ "$touchid_configured" != "true" ]]; then
         controls="${controls}  |  T TouchID"
     fi
     if [[ "$show_update" == "true" ]]; then
-        controls="${controls}  |  U Update"
+        controls="${controls}  |  U $update"
     fi
-    controls="${controls}  |  Q Quit${NC}"
+    controls="${controls}  |  Q $quit${NC}"
     printf '%s' "$controls"
 }
 
@@ -189,11 +193,31 @@ show_main_menu() {
 
     printf '\r\033[2K\n'
 
-    printf '\r\033[2K%s\n' "$(show_menu_option 1 "Clean        Free up disk space" "$([[ $selected -eq 1 ]] && echo true || echo false)")"
-    printf '\r\033[2K%s\n' "$(show_menu_option 2 "Uninstall    Remove apps completely" "$([[ $selected -eq 2 ]] && echo true || echo false)")"
-    printf '\r\033[2K%s\n' "$(show_menu_option 3 "Optimize     Refresh caches and services" "$([[ $selected -eq 3 ]] && echo true || echo false)")"
-    printf '\r\033[2K%s\n' "$(show_menu_option 4 "Analyze      Explore disk usage" "$([[ $selected -eq 4 ]] && echo true || echo false)")"
-    printf '\r\033[2K%s\n' "$(show_menu_option 5 "Status       Monitor system health" "$([[ $selected -eq 5 ]] && echo true || echo false)")"
+    local -a labels=(
+        "Clean        Free up disk space"
+        "Uninstall    Remove apps completely"
+        "Optimize     Refresh caches and services"
+        "Analyze      Explore disk usage"
+        "Status       Monitor system health"
+        "Privacy      Delete browser traces"
+    )
+    if [[ "$(mole_ui_lang)" == "tr" ]]; then
+        labels=(
+            "Temizle      Diskte yer aç"
+            "Kaldır       Uygulamaları tamamen sil"
+            "İyileştir    Önbellek ve servisleri yenile"
+            "Analiz       Disk kullanımını incele"
+            "Durum        Sistem sağlığını izle"
+            "Gizlilik     Tarayıcı geçmişini sil"
+        )
+    fi
+
+    local number is_selected
+    for number in 1 2 3 4 5 6; do
+        is_selected=false
+        [[ $selected -eq $number ]] && is_selected=true
+        printf '\r\033[2K%s\n' "$(show_menu_option "$number" "${labels[number - 1]}" "$is_selected")"
+    done
 
     if [[ -t 0 ]]; then
         printf '\r\033[2K\n'
@@ -268,7 +292,7 @@ interactive_main_menu() {
 
         case "$key" in
             "UP") ((current_option > 1)) && ((current_option--)) ;;
-            "DOWN") ((current_option < 5)) && ((current_option++)) ;;
+            "DOWN") ((current_option < 6)) && ((current_option++)) ;;
             "ENTER")
                 case $current_option in
                     1) launch_menu_command "$SCRIPT_DIR/bin/clean.sh" ;;
@@ -276,6 +300,7 @@ interactive_main_menu() {
                     3) launch_menu_command "$SCRIPT_DIR/bin/optimize.sh" ;;
                     4) launch_menu_command "$SCRIPT_DIR/bin/analyze.sh" ;;
                     5) launch_menu_command "$SCRIPT_DIR/bin/status.sh" ;;
+                    6) launch_menu_command "$SCRIPT_DIR/bin/browser_history.sh" ;;
                 esac
                 ;;
             "CHAR:1")
@@ -292,6 +317,9 @@ interactive_main_menu() {
                 ;;
             "CHAR:5")
                 launch_menu_command "$SCRIPT_DIR/bin/status.sh"
+                ;;
+            "CHAR:6")
+                launch_menu_command "$SCRIPT_DIR/bin/browser_history.sh"
                 ;;
             "MORE")
                 show_cursor
@@ -351,6 +379,9 @@ main() {
             ;;
         "status")
             run_mole_command "$SCRIPT_DIR/bin/status.sh" "${args[@]:1}"
+            ;;
+        "browser-history")
+            run_mole_command "$SCRIPT_DIR/bin/browser_history.sh" "${args[@]:1}"
             ;;
         "purge")
             run_mole_command "$SCRIPT_DIR/bin/purge.sh" "${args[@]:1}"

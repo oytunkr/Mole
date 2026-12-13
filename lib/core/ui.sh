@@ -25,6 +25,15 @@ fi
 
 # Cursor control
 clear_screen() { printf '\033[2J\033[H'; }
+# Interface language: MOLE_LANG, else ~/.config/mole/lang, else English.
+mole_ui_lang() {
+    local lang="${MOLE_LANG:-}"
+    if [[ -z "$lang" && -r "$HOME/.config/mole/lang" ]]; then
+        IFS= read -r lang < "$HOME/.config/mole/lang" || true
+    fi
+    [[ "$lang" == "tr" ]] && printf 'tr' || printf 'en'
+}
+
 hide_cursor() { [[ -t 1 ]] && printf '\033[?25l' >&2 || true; }
 show_cursor() { [[ -t 1 ]] && printf '\033[?25h' >&2 || true; }
 
