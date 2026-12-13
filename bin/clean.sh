@@ -29,6 +29,9 @@ source "$SCRIPT_DIR/../lib/clean/system.sh"
 source "$SCRIPT_DIR/../lib/clean/user.sh"
 
 SYSTEM_CLEAN=false
+# "skip" once the user declined admin access before the confirmation preview,
+# so the real run neither asks again nor adopts a cached credential.
+CLEAN_SYSTEM_CHOICE=""
 DRY_RUN=false
 if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
     DRY_RUN=true
@@ -1721,7 +1724,9 @@ start_cleanup() {
         return
     fi
 
-    if [[ -t 0 ]]; then
+    if [[ "$CLEAN_SYSTEM_CHOICE" == "skip" ]]; then
+        SYSTEM_CLEAN=false
+    elif [[ -t 0 ]]; then
         if adopt_sudo_session; then
             SYSTEM_CLEAN=true
             echo -e "${GREEN}${ICON_SUCCESS}${NC} Admin access already available"
@@ -2374,7 +2379,7 @@ confirm_before_clean() {
 
     # Only a run that would delete is gated; --help, --dry-run, --whitelist
     # and bad arguments go straight to main.
-    local arg expects_path=false
+    local arg expects_path=false external=false
     for arg in "$@"; do
         if [[ "$expects_path" == "true" ]]; then
             expects_path=false
@@ -2382,10 +2387,18 @@ confirm_before_clean() {
         fi
         case "$arg" in
             "--debug") ;;
-            "--external") expects_path=true ;;
+            "--external") expects_path=true external=true ;;
             *) return 0 ;;
         esac
     done
+
+    # Ask for admin access before the preview, so the preview already lists
+    # the system files and the typed confirmation covers what was shown.
+    # The preview and the real run adopt the session this starts.
+    if [[ "$external" != "true" ]] && ! adopt_sudo_session; then
+        prompt_for_system_clean
+        [[ "$SYSTEM_CLEAN" == "true" ]] || CLEAN_SYSTEM_CHOICE=skip
+    fi
 
     local preview_rc=0
     run_clean_preview "$@" || preview_rc=$?
@@ -2403,12 +2416,14 @@ confirm_before_clean() {
         expected="evet"
         echo -e "${YELLOW}${ICON_WARNING}${NC} Yukarıdakiler KALICI olarak silinecek, Çöp Kutusu'na gitmez."
         echo -e "${GRAY}Tam liste: ~/.config/mole/clean-list.txt${NC}"
-        echo -e "${GRAY}Yönetici izni verirseniz önizlemede görünmeyen sistem dosyaları da silinebilir.${NC}"
+        [[ "$CLEAN_SYSTEM_CHOICE" == "skip" ]] ||
+            echo -e "${GRAY}Yönetici izniyle önizlemede görünmeyen sistem dosyaları da silinebilir.${NC}"
         echo -ne "${PURPLE}${ICON_ARROW}${NC} Silmek için ${GREEN}evet${NC} yazıp Enter'a basın (başka her şey iptal): "
     else
         echo -e "${YELLOW}${ICON_WARNING}${NC} The items above will be deleted PERMANENTLY, not moved to Trash."
         echo -e "${GRAY}Full list: ~/.config/mole/clean-list.txt${NC}"
-        echo -e "${GRAY}With admin access, system files not shown in this preview may be deleted too.${NC}"
+        [[ "$CLEAN_SYSTEM_CHOICE" == "skip" ]] ||
+            echo -e "${GRAY}With admin access, system files not shown in this preview may be deleted too.${NC}"
         echo -ne "${PURPLE}${ICON_ARROW}${NC} Type ${GREEN}yes${NC} and press Enter to delete (anything else cancels): "
     fi
 

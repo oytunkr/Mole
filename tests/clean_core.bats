@@ -2800,3 +2800,26 @@ LIST
     [ "$status" -eq 0 ] || return 1
     [ "$output" = "RRGGYYY" ] || { echo "$output"; return 1; }
 }
+
+@test "a clean whose admin prompt was skipped before the preview keeps system cleanup off" {
+    run bash -c 'source "$1/bin/clean.sh"
+adopt_sudo_session() { return 0; }
+prompt_for_system_clean() { echo ASKED; }
+log_operation_session_start() { :; }
+CLEAN_SYSTEM_CHOICE="$2"
+start_cleanup > /dev/null
+echo "SYSTEM_CLEAN=$SYSTEM_CLEAN"' _ "$PROJECT_ROOT" skip
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"SYSTEM_CLEAN=false"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"ASKED"* ]] || { echo "$output"; return 1; }
+
+    # Without the earlier skip, a cached session is adopted as before.
+    run bash -c 'source "$1/bin/clean.sh"
+adopt_sudo_session() { return 0; }
+log_operation_session_start() { :; }
+CLEAN_SYSTEM_CHOICE="$2"
+start_cleanup < /dev/null > /dev/null
+echo "SYSTEM_CLEAN=$SYSTEM_CLEAN"' _ "$PROJECT_ROOT" ""
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"SYSTEM_CLEAN=true"* ]] || { echo "$output"; return 1; }
+}

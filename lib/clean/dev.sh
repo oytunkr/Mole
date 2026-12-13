@@ -4422,7 +4422,67 @@ clean_dev_automation_browsers() {
     if [[ ${#stale_profiles[@]} -gt 0 ]]; then
         safe_clean "${stale_profiles[@]}" "Leaked browser profiles" || return $?
     fi
+
+    # Headless Chrome keeps each run's throwaway profile in a scoped_dir* folder
+    # under Google/Chrome-headless and leaves it behind when the run does not
+    # end cleanly. Taken only while no headless browser runs and only when
+    # nothing inside changed for HEADLESS_PROFILE_AGE_DAYS; both are asked
+    # again right before each removal.
+    local -a headless_profiles=()
+    local headless_root headless_dir headless_rc=0
+    _headless_browser_running || headless_rc=$?
+    if [[ $headless_rc -eq 1 ]]; then
+        for headless_root in "$HOME/Library/Caches/Google/Chrome-headless" \
+            "$HOME/Library/Application Support/Google/Chrome-headless"; do
+            [[ -d "$headless_root" && ! -L "$headless_root" ]] || continue
+            for headless_dir in "$headless_root"/scoped_dir*; do
+                [[ -d "$headless_dir" && ! -L "$headless_dir" ]] || continue
+                headless_rc=0
+                _orphan_path_is_stale "$headless_dir" "$HEADLESS_PROFILE_AGE_DAYS" || headless_rc=$?
+                [[ $headless_rc -lt 128 ]] || return "$headless_rc"
+                [[ $headless_rc -ne 0 ]] || headless_profiles+=("$headless_dir")
+            done
+        done
+    elif [[ $headless_rc -ge 128 ]]; then
+        return "$headless_rc"
+    fi
+    if [[ ${#headless_profiles[@]} -gt 0 ]]; then
+        local _MOLE_SAFE_REMOVE_FINAL_GUARD=_headless_profile_delete_guard
+        safe_clean_guarded _headless_profile_delete_guard \
+            "${headless_profiles[@]}" "Headless Chrome leftovers" || return $?
+    fi
     return 0
+}
+
+HEADLESS_PROFILE_AGE_DAYS=7
+
+# 0 when a headless browser runs, 1 only on pgrep's clean "no match"; any
+# other status is an unknown state, which callers treat as running.
+_headless_browser_running() {
+    local rc=0
+    pgrep -qif headless 2> /dev/null || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        1) return 1 ;;
+        *) [[ $rc -ge 128 ]] && return "$rc" || return 0 ;;
+    esac
+}
+
+# Delete-time check for a headless Chrome leftover: refuse it once a headless
+# browser runs or anything inside it changed.
+_headless_profile_delete_guard() {
+    local candidate="${1:-}" rc=0
+    _MOLE_SAFE_CLEAN_SKIP_PATH=""
+    _headless_browser_running || rc=$?
+    [[ $rc -lt 128 ]] || return "$rc"
+    if [[ $rc -eq 1 ]]; then
+        rc=0
+        _orphan_path_is_stale "$candidate" "$HEADLESS_PROFILE_AGE_DAYS" || rc=$?
+        [[ $rc -lt 128 ]] || return "$rc"
+        [[ $rc -ne 0 ]] || return 0
+    fi
+    _MOLE_SAFE_CLEAN_SKIP_PATH="$candidate"
+    return 1
 }
 
 clean_dev_ai_agents() {

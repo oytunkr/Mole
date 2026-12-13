@@ -7,8 +7,10 @@ SCRIPT = '''
 source "$1/bin/clean.sh"
 shift
 run_clean_preview() { echo PREVIEW; return "${PREVIEW_RC:-0}"; }
+adopt_sudo_session() { return "${ADOPT_RC:-1}"; }
+prompt_for_system_clean() { echo SUDO-GATE; SYSTEM_CLEAN="${GRANT:-false}"; }
 confirm_before_clean "$@"
-echo PROCEED
+echo "PROCEED CHOICE=${CLEAN_SYSTEM_CHOICE}."
 '''
 
 
@@ -59,3 +61,18 @@ for args in (["--dry-run"], ["-n"], ["--help"], ["--whitelist"]):
     check(args[0] + " is not gated", "PREVIEW" not in out and "PROCEED" in out)
 out, _ = run(b"\r", ["--debug"], MOLE_LANG="en")
 check("--debug is still gated", "PREVIEW" in out and "PROCEED" not in out)
+
+out, _ = run(b"yes\r", MOLE_LANG="en")
+check("admin access is asked before the preview",
+      "SUDO-GATE" in out and out.index("SUDO-GATE") < out.index("PREVIEW"))
+check("a skipped admin prompt is kept for the real run", "CHOICE=skip." in out)
+check("a skipped admin prompt drops the system-files warning", "system files" not in out)
+out, _ = run(b"yes\r", MOLE_LANG="en", GRANT="true")
+check("granted admin access leaves no skip", "CHOICE=." in out and "system files" in out)
+out, _ = run(b"yes\r", MOLE_LANG="en", ADOPT_RC="0")
+check("a cached admin session is not asked again", "SUDO-GATE" not in out and "CHOICE=." in out)
+out, _ = run(b"yes\r", ["--external", "/Volumes/X"], MOLE_LANG="en")
+check("an external volume clean asks no admin access", "SUDO-GATE" not in out and "PREVIEW" in out)
+for args in (["--dry-run"], ["--help"]):
+    out, _ = run(b"", args)
+    check(args[0] + " asks no admin access", "SUDO-GATE" not in out)

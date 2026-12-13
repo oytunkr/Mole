@@ -315,3 +315,96 @@ SCRIPT
     [[ "$output" != *"SAFE_CLEAN"*"agent-browser-chrome-notes"* ]] || { echo "$output"; return 1; }
     ! grep -q ' 922' "$HOME/kill.trace" || return 1
 }
+
+# Headless Chrome leftovers: scoped_dir* profiles under Google/Chrome-headless.
+run_headless_cleanup() {
+    run env HOME="$HOME" PATH="$HOME/bin:/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
+        HEADLESS_PGREP_RC="${HEADLESS_PGREP_RC:-1}" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/apps.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+DRY_RUN=false
+run_with_timeout() { shift; "$@"; }
+ps() { :; }
+pgrep() {
+    [[ "$*" == *headless* ]] && return "$HEADLESS_PGREP_RC"
+    return 1
+}
+safe_clean() { :; }
+safe_clean_guarded() {
+    local guard="$1"
+    shift
+    local -a paths=("$@")
+    local label="${paths[${#paths[@]} - 1]}"
+    unset 'paths[${#paths[@]}-1]'
+    local p
+    for p in "${paths[@]}"; do
+        "$guard" "$p" && printf 'SAFE_CLEAN %s (%s)\n' "$p" "$label"
+    done
+    return 0
+}
+note_activity() { :; }
+clean_dev_automation_browsers
+EOF
+}
+
+make_headless_fixture() {
+    local caches="$HOME/Library/Caches/Google/Chrome-headless"
+    local support="$HOME/Library/Application Support/Google/Chrome-headless"
+    rm -rf "$HOME/Library"
+    mkdir -p "$caches/scoped_dirOLD1/Default/Cache" "$caches/scoped_dirNEW1/Default/Cache" \
+        "$caches/keepme/Default" "$support/scoped_dirOLD2/component_crx_cache" "$HOME/elsewhere"
+    echo data > "$caches/scoped_dirOLD1/Default/Cache/f"
+    echo data > "$caches/scoped_dirNEW1/Default/Cache/f"
+    echo data > "$support/scoped_dirOLD2/component_crx_cache/f"
+    ln -s "$HOME/elsewhere" "$caches/scoped_dirLINK"
+    find "$HOME/Library" "$HOME/elsewhere" -exec touch -h -t 202601010000 {} +
+    # A file written inside an otherwise old profile makes the whole profile recent.
+    touch "$caches/scoped_dirNEW1/Default/Cache/f"
+}
+
+@test "headless Chrome leftovers are cleaned only when old, real and not running" {
+    make_headless_fixture
+    HEADLESS_PGREP_RC=1 run_headless_cleanup
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"SAFE_CLEAN $HOME/Library/Caches/Google/Chrome-headless/scoped_dirOLD1 (Headless Chrome leftovers)"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"SAFE_CLEAN $HOME/Library/Application Support/Google/Chrome-headless/scoped_dirOLD2"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"scoped_dirNEW1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"scoped_dirLINK"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"keepme"* ]] || { echo "$output"; return 1; }
+}
+
+@test "headless Chrome leftovers stay while a headless browser runs or pgrep cannot answer" {
+    make_headless_fixture
+    local rc
+    for rc in 0 2; do
+        HEADLESS_PGREP_RC=$rc run_headless_cleanup
+        [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+        [[ "$output" != *"SAFE_CLEAN"* ]] || { echo "pgrep $rc: $output"; return 1; }
+    done
+}
+
+@test "the headless leftover guard refuses a profile written or in use after the scan" {
+    make_headless_fixture
+    local dir="$HOME/Library/Caches/Google/Chrome-headless/scoped_dirOLD1"
+    run env HOME="$HOME" PATH="$HOME/bin:/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" DIR="$dir" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -uo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/apps.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+run_with_timeout() { shift; "$@"; }
+PGREP_RC=1
+pgrep() { return "$PGREP_RC"; }
+rc=0; _headless_profile_delete_guard "$DIR" || rc=$?; echo "old=$rc skip=${_MOLE_SAFE_CLEAN_SKIP_PATH:-}"
+PGREP_RC=0
+rc=0; _headless_profile_delete_guard "$DIR" || rc=$?; echo "running=$rc skip=${_MOLE_SAFE_CLEAN_SKIP_PATH:-}"
+PGREP_RC=1
+touch "$DIR/Default/Cache/f"
+rc=0; _headless_profile_delete_guard "$DIR" || rc=$?; echo "written=$rc skip=${_MOLE_SAFE_CLEAN_SKIP_PATH:-}"
+EOF
+    [[ "$output" == *"old=0 skip="$'\n'* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"running=1 skip=$dir"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"written=1 skip=$dir"* ]] || { echo "$output"; return 1; }
+}
