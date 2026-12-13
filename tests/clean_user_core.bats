@@ -2636,8 +2636,8 @@ EOF
     local fixture_home="$HOME/browser-cache-paths"
     run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=true /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
-mkdir -p "$HOME/Library/Caches/Firefox"
-touch "$HOME/Library/Caches/Firefox/candidate"
+mkdir -p "$HOME/Library/Caches/Firefox" "$HOME/Library/Caches/com.apple.Safari"
+touch "$HOME/Library/Caches/Firefox/candidate" "$HOME/Library/Caches/com.apple.Safari/candidate"
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
 pgrep() {
@@ -5409,4 +5409,72 @@ EOF
             fi
         done
     done
+}
+
+# Sandboxed Safari keeps its HTTP cache in its container. Only WebKitCache and
+# fsCachedData go, and only while Safari is not running; site data
+# (CacheStorage), HSTS, CloudKit and tab snapshots stay.
+@test "clean_browsers takes only Safari's container HTTP cache, and only while Safari is closed" {
+    local fixture_home="$HOME/safari-container"
+    local caches="$fixture_home/Library/Containers/com.apple.Safari/Data/Library/Caches"
+    rm -rf "$fixture_home"
+    mkdir -p "$caches/com.apple.Safari/WebKitCache/Version 17" "$caches/com.apple.Safari/fsCachedData" \
+        "$caches/com.apple.Safari/TabSnapshots" "$caches/WebKit/CacheStorage" "$caches/WebKit/HSTS" \
+        "$caches/CloudKit/abc"
+    touch "$caches/com.apple.Safari/fsCachedData/blob" "$caches/com.apple.Safari/TabSnapshots/tab" \
+        "$caches/WebKit/CacheStorage/site" "$caches/WebKit/HSTS/hsts" "$caches/CloudKit/abc/state"
+
+    # shellcheck disable=SC2016  # Expanded by the inner shell.
+    local script='
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+pgrep() { [[ "$SAFARI_RUNS" == true && "$*" == "-x Safari" ]]; }
+safe_clean() { local a; for a in "$@"; do echo "ARG:$a"; done; }
+mole_report_guard_stop() { echo "HELD:$1"; }
+clean_service_worker_cache() { :; }
+note_activity() { :; }
+clean_browsers'
+
+    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" SAFARI_RUNS=false /bin/bash --noprofile --norc -c "$script"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"ARG:$caches/com.apple.Safari/WebKitCache/Version 17"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"ARG:$caches/com.apple.Safari/fsCachedData/blob"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"ARG:Safari cache"* ]] || { echo "$output"; return 1; }
+    local kept
+    for kept in TabSnapshots CacheStorage HSTS CloudKit; do
+        [[ "$output" != *"$kept"* ]] || { echo "took $kept: $output"; return 1; }
+    done
+
+    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" SAFARI_RUNS=true /bin/bash --noprofile --norc -c "$script"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"HELD:Safari cache"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"WebKitCache"* ]] || { echo "$output"; return 1; }
+
+    # A linked Caches folder could lead the glob out of the container.
+    mv "$caches" "$fixture_home/real-caches"
+    ln -s "$fixture_home/real-caches" "$caches"
+    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" SAFARI_RUNS=false /bin/bash --noprofile --norc -c "$script"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" != *"WebKitCache"* && "$output" != *"fsCachedData"* ]] || { echo "$output"; return 1; }
+}
+
+@test "the Safari whitelist row also keeps Safari's container cache" {
+    local fixture_home="$HOME/safari-whitelisted"
+    local caches="$fixture_home/Library/Containers/com.apple.Safari/Data/Library/Caches"
+    rm -rf "$fixture_home"
+    mkdir -p "$caches/com.apple.Safari/WebKitCache/Version 17"
+    # shellcheck disable=SC2016  # Expanded by the inner shell.
+    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc -c '
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+WHITELIST_PATTERNS=("$HOME/Library/Caches/com.apple.Safari/*")
+pgrep() { return 1; }
+safe_clean() { local a; for a in "$@"; do echo "ARG:$a"; done; }
+clean_service_worker_cache() { :; }
+note_activity() { :; }
+clean_browsers'
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" != *"WebKitCache"* ]] || { echo "$output"; return 1; }
 }

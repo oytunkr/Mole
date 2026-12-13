@@ -955,6 +955,14 @@ _mole_should_refuse_live_user_cache_path() {
 
     local process_state=0
     _mole_user_cache_owner_process_state "$owner" || process_state=$?
+    if [[ $process_state -eq 0 && "$owner" == "com.apple.Safari" && "$scope_type" == "container" ]]; then
+        # Safari's History and Safe Browsing agents carry its id and run with
+        # Safari closed, so the id match above always reads running. They never
+        # open its container caches; Safari and its WebKit processes do, and the
+        # open-handle probe below still refuses anything they hold.
+        process_state=0
+        mole_pgrep_any -x "Safari" -f "/Safari.app/" || process_state=$?
+    fi
     if [[ $process_state -eq 0 ]]; then
         debug_log "Live user cache owner running, keep: $path ($owner)"
         return 0

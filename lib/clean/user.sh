@@ -855,6 +855,24 @@ is_google_chrome_running() {
         -f "/Google Chrome.app/"
 }
 
+is_safari_running() {
+    mole_pgrep_any -x "Safari" -f "/Safari.app/"
+}
+
+# The container cache folders count only when no folder from the container
+# down to them is a link, so a glob below them cannot leave the container.
+_safari_container_caches_are_real() {
+    local dir="$1" step
+    for step in "$HOME/Library/Containers/com.apple.Safari" \
+        "$HOME/Library/Containers/com.apple.Safari/Data" \
+        "$HOME/Library/Containers/com.apple.Safari/Data/Library" \
+        "$HOME/Library/Containers/com.apple.Safari/Data/Library/Caches" \
+        "$dir" "$dir/WebKitCache" "$dir/fsCachedData"; do
+        [[ ! -L "$step" ]] || return 1
+    done
+    [[ -d "$dir" ]]
+}
+
 # Exact process names only: "Microsoft Edge" must not match Microsoft Teams.
 is_microsoft_edge_running() {
     mole_pgrep_any -x "Microsoft Edge"
@@ -2243,7 +2261,24 @@ _clean_ardia_browser_caches() {
 clean_browsers() {
     # Refusal reason for the browser process guards below.
     local _MOLE_CLEAN_GUARD_REASON=""
-    safe_clean ~/Library/Caches/com.apple.Safari/* "Safari cache"
+    # Sandboxed Safari keeps its HTTP disk cache in its container: only
+    # WebKitCache and fsCachedData there. Tab snapshots, sidebar thumbnails,
+    # WebKit CacheStorage (site data), HSTS and CloudKit state stay. Both
+    # roots wait for Safari to quit, and the Safari whitelist row covers both.
+    local safari_container="$HOME/Library/Containers/com.apple.Safari/Data/Library/Caches/com.apple.Safari"
+    local -a safari_targets=("$HOME/Library/Caches/com.apple.Safari"/*)
+    if ! is_path_whitelisted "$HOME/Library/Caches/com.apple.Safari/WebKitCache" 2> /dev/null &&
+        _safari_container_caches_are_real "$safari_container"; then
+        safari_targets+=("$safari_container/WebKitCache"/* "$safari_container/fsCachedData"/*)
+    fi
+    if mole_cleanup_targets_exist "${safari_targets[@]}"; then
+        if mole_clean_process_guard is_safari_running "Safari started"; then
+            _user_safe_clean_process_guarded is_safari_running "Safari" "Safari cache" \
+                "${safari_targets[@]}" "Safari cache" || true
+        else
+            mole_report_guard_stop "Safari cache" mole_defer_cleanup_family "Safari"
+        fi
+    fi
     # Chrome/Chromium. The Caches root holds the live HTTP disk cache, so it
     # waits for Chrome to quit like the Application Support leaves below; an
     # empty or whitelisted root is not worth a deferral. Ask before sizing:

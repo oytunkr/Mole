@@ -4398,3 +4398,37 @@ EOF
 
     [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
 }
+
+# Safari's History and Safe Browsing agents carry com.apple.Safari in their
+# names and run with Safari closed. Only for Safari's container caches, Safari
+# itself decides the process question; the open-handle probe still runs, and
+# the ~/Library/Caches root keeps the plain id match.
+@test "Safari's always-on agents do not hold its container cache, but Safari and open handles do" {
+    local container="$HOME/Library/Containers/com.apple.Safari/Data/Library/Caches/com.apple.Safari/WebKitCache"
+    local legacy="$HOME/Library/Caches/com.apple.Safari/WebKitCache"
+    mkdir -p "$container/Version 17" "$legacy"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" container="$container/Version 17" legacy="$legacy" \
+        /bin/bash --noprofile --norc << 'EOF'
+set -uo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+_mole_user_cache_owner_process_state() { [[ "$1" == com.apple.Safari ]] && return 0; return 1; }
+SAFARI_RC=1
+OPEN_RC=1
+mole_pgrep_any() { return "$SAFARI_RC"; }
+_mole_container_cache_has_open_handle() { return "$OPEN_RC"; }
+check() { local rc=0; _mole_should_refuse_live_user_cache_path "$1" || rc=$?; echo "$2=$rc"; }
+check "$container" closed
+SAFARI_RC=0; check "$container" running
+SAFARI_RC=2; check "$container" unknown
+SAFARI_RC=1; OPEN_RC=0; check "$container" open
+OPEN_RC=1; check "$legacy" legacy
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"closed=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"running=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"unknown=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"open=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"legacy=0"* ]] || { echo "$output"; return 1; }
+}
